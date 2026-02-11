@@ -23,6 +23,7 @@ def onAppStart(app):
     app.lastPlayResult = ''
     app.lastYardsRan = 0
     app.indexExport = 0
+    app.coverageShell = 'Cover 1'
 
     loadOffensiveRoutes(app)
     loadOffensiveFormations(app, firstTime =True)
@@ -69,6 +70,8 @@ def resetApp(app, isField=True):
     app.ballCarrier = None
     app.statsButton.isStats = False
     app.ball = Ball(app.oFormation['C'].cx,app.oFormation['C'].cy,app.oFormation['C'])
+    if hasattr(app, 'coverageButton'):
+        app.coverageButton.text = f"Coverage: {'C2' if app.coverageShell == 'Cover 2' else 'C1'}"
     loadDefensiveFormations(app)
 
 def loadOffensiveFormations(app, firstTime = False):
@@ -242,14 +245,12 @@ def loadOffensivePlayerRoutes(app):
 #Initialize Defense  
 def loadDefensiveFormations(app):
     loadZones(app)
-    coverOne = initializeCoverOne(app)
-    coverTwo = dict()
-    coverThree = dict()
-    coverFour = dict()
-    coverTwoBuzz = dict()
-    coverOneRobber = dict()
-    app.dFormation = coverOne
-    
+    app.dFormation = initializeDefense(app)
+
+def initializeDefense(app):
+    if app.coverageShell == 'Cover 2':
+        return initializeCoverTwo(app)
+    return initializeCoverOne(app)
 
 def initializeCoverOne(app):
     dx = dy = 0
@@ -308,22 +309,125 @@ def initializeCoverOne(app):
     coverOne |= toUnionCoverOne
     return coverOne
 
+def initializeCoverTwo(app):
+    dx = dy = 0
+    allEligible = getWRLocations(app) + getTELocations(app) + getRBLocations(app)
+    allEligible.sort(key=lambda p: p.cx)
+    coverTwo = dict()
+
+    fieldMid = app.width // 2
+    leftEligible = [p for p in allEligible if p.cx <= fieldMid]
+    rightEligible = [p for p in allEligible if p.cx > fieldMid]
+    leftOutside = leftEligible[0] if leftEligible else (allEligible[0] if allEligible else None)
+    rightOutside = rightEligible[-1] if rightEligible else (allEligible[-1] if allEligible else None)
+
+    leftCornerX = app.zones['leftFlat'].cx
+    rightCornerX = app.zones['rightFlat'].cx
+    if leftOutside is not None:
+        leftCornerX = min(app.zones['leftFlat'].right, leftOutside.cx + app.yardStep * 0.35)
+    if rightOutside is not None:
+        rightCornerX = max(app.zones['rightFlat'].left, rightOutside.cx - app.yardStep * 0.35)
+
+    coverTwo['CB1'] = CornerBack(leftCornerX,
+                                 app.lineOfScrimmage - app.yardStep * 1.5,
+                                 dx, dy, leftOutside, app.zones['leftFlat'],
+                                 shell='Cover 2', side='left', leverage='inside')
+    coverTwo['CB2'] = CornerBack(rightCornerX,
+                                 app.lineOfScrimmage - app.yardStep * 1.5,
+                                 dx, dy, rightOutside, app.zones['rightFlat'],
+                                 shell='Cover 2', side='right', leverage='inside')
+
+    coverTwo['LB1'] = LineBacker(app.zones['leftHook'].cx,
+                                 app.lineOfScrimmage - app.yardStep * 4.2,
+                                 dx, dy, None, app.zones['leftHook'],
+                                 shell='Cover 2', side='left')
+    coverTwo['LB2'] = LineBacker(app.zones['middleHook'].cx,
+                                 app.lineOfScrimmage - app.yardStep * 4.5,
+                                 dx, dy, None, app.zones['middleHook'],
+                                 shell='Cover 2', side='middle')
+    coverTwo['LB3'] = LineBacker(app.zones['rightHook'].cx,
+                                 app.lineOfScrimmage - app.yardStep * 4.2,
+                                 dx, dy, None, app.zones['rightHook'],
+                                 shell='Cover 2', side='right')
+
+    coverTwo['S1'] = Safety(app.zones['leftDeepHalf'].cx,
+                            app.lineOfScrimmage - app.yardStep * 11.5,
+                            dx, dy, None, app.zones['leftDeepHalf'],
+                            shell='Cover 2', side='left')
+    coverTwo['S2'] = Safety(app.zones['rightDeepHalf'].cx,
+                            app.lineOfScrimmage - app.yardStep * 11.5,
+                            dx, dy, None, app.zones['rightDeepHalf'],
+                            shell='Cover 2', side='right')
+
+    toUnionCoverTwo = {
+        'DE1': DefensiveEnd(app.width*205/500, app.lineOfScrimmage-10, dx, dy),
+        'DE2': DefensiveEnd(app.width*293/500, app.lineOfScrimmage-10, dx, dy),
+        'DT1': DefensiveTackle(app.width*238/500, app.lineOfScrimmage-10, dx, dy),
+        'DT2': DefensiveTackle(app.width*263/500, app.lineOfScrimmage-10, dx, dy)
+    }
+    coverTwo |= toUnionCoverTwo
+    return coverTwo
+
 def loadZones(app):
-    fieldLeft = 30
-    fieldRight = app.width - 30
-    fieldWidth = (app.width - 60)
+    fieldLeft = app.sideLineOffset + 20
+    fieldRight = app.width - app.sideLineOffset - 20
+    fieldWidth = fieldRight - fieldLeft
+    fieldMid = (fieldLeft + fieldRight) / 2
     zones = dict()
 
-    zones['middleDeep'] = Zone(fieldWidth/5 + fieldLeft, 
-                                       fieldRight - fieldWidth/5,  0, 
-                                        app.lineOfScrimmage - 10*app.yardStep, 
-                                        fieldWidth//2 + fieldLeft, 
-                                        app.lineOfScrimmage - 15*app.yardStep)
+    zones['middleDeep'] = Zone(fieldWidth/5 + fieldLeft,
+                               fieldRight - fieldWidth/5,  0,
+                               app.lineOfScrimmage - 10*app.yardStep,
+                               fieldMid,
+                               app.lineOfScrimmage - 12*app.yardStep)
     
-    zones['middleIntermediate'] = Zone(fieldWidth//3 + fieldLeft, 
-                                       fieldRight- fieldWidth//3,
-                                        app.lineOfScrimmage - 9*app.yardStep, 
-                                        app.lineOfScrimmage - 3*app.yardStep)
+    zones['middleIntermediate'] = Zone(fieldWidth//3 + fieldLeft,
+                                       fieldRight - fieldWidth//3,
+                                       app.lineOfScrimmage - 9*app.yardStep,
+                                       app.lineOfScrimmage - 3*app.yardStep)
+
+    zones['leftDeepHalf'] = Zone(fieldLeft,
+                                 fieldMid,
+                                 0,
+                                 app.lineOfScrimmage - 8*app.yardStep,
+                                 fieldLeft + fieldWidth*0.25,
+                                 app.lineOfScrimmage - 12*app.yardStep)
+    zones['rightDeepHalf'] = Zone(fieldMid,
+                                  fieldRight,
+                                  0,
+                                  app.lineOfScrimmage - 8*app.yardStep,
+                                  fieldLeft + fieldWidth*0.75,
+                                  app.lineOfScrimmage - 12*app.yardStep)
+    zones['leftFlat'] = Zone(fieldLeft,
+                             fieldLeft + fieldWidth*0.28,
+                             app.lineOfScrimmage - 8*app.yardStep,
+                             app.lineOfScrimmage + 2*app.yardStep,
+                             fieldLeft + fieldWidth*0.14,
+                             app.lineOfScrimmage - 3.5*app.yardStep)
+    zones['rightFlat'] = Zone(fieldRight - fieldWidth*0.28,
+                              fieldRight,
+                              app.lineOfScrimmage - 8*app.yardStep,
+                              app.lineOfScrimmage + 2*app.yardStep,
+                              fieldLeft + fieldWidth*0.86,
+                              app.lineOfScrimmage - 3.5*app.yardStep)
+    zones['leftHook'] = Zone(fieldLeft + fieldWidth*0.18,
+                             fieldMid,
+                             app.lineOfScrimmage - 10*app.yardStep,
+                             app.lineOfScrimmage - 2*app.yardStep,
+                             fieldLeft + fieldWidth*0.36,
+                             app.lineOfScrimmage - 6*app.yardStep)
+    zones['middleHook'] = Zone(fieldLeft + fieldWidth*0.36,
+                               fieldRight - fieldWidth*0.36,
+                               app.lineOfScrimmage - 11*app.yardStep,
+                               app.lineOfScrimmage - 3*app.yardStep,
+                               fieldMid,
+                               app.lineOfScrimmage - 6.5*app.yardStep)
+    zones['rightHook'] = Zone(fieldMid,
+                              fieldRight - fieldWidth*0.18,
+                              app.lineOfScrimmage - 10*app.yardStep,
+                              app.lineOfScrimmage - 2*app.yardStep,
+                              fieldLeft + fieldWidth*0.64,
+                              app.lineOfScrimmage - 6*app.yardStep)
     # zones['leftIntermediate'] = Zone( fieldWidth//4 + 30, app.lineOfScrimmage - 6)
     # zones['rightIntermediate'] = Zone( 3*fieldWidth//4 + 30, app.lineOfScrimmage - 6)
     # zones['leftDeep'] = Zone(fieldWidth//4+30, app.lineOfScrimmage - 12) 
@@ -411,6 +515,7 @@ def loadOffensiveMenuButtons(app):
 def loadFieldButtons(app):
     resetButton = Button(app.sideLineOffset//2, 40, 100, 50, "Reset")
     menuButton = Button(app.sideLineOffset//2, 110, 100, 50, "Menu")
+    app.coverageButton = Button(app.sideLineOffset//2, 500, 150, 50, "Coverage: C1")
     app.fieldButtons = [resetButton, menuButton]
 
 def getWRLocations(app):

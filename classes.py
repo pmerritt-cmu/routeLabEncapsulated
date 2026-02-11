@@ -370,14 +370,24 @@ class Lineman(Player):
         super().__init__( cx, cy, dx, dy)
 
 class CoverPlayer(Player):
-    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None):
+    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None,
+                 shell='Cover 1', side='middle', leverage='balanced'):
         super().__init__( cx, cy, dx, dy)
         self.zone = zone
         self.man = man
         self.targetX = cx
         self.targetY = cy
+        self.shell = shell
+        self.side = side
+        self.leverage = leverage
+        self.helpTarget = None
+        self.matchTarget = None
+        self.callout = ''
     
     def guardMan(self, app):
+        if self.shell == 'Cover 2':
+            self.playZone(app)
+            return
         if self.man == None:
             if self.zone != None:
                 self.playZone(app)
@@ -400,18 +410,43 @@ class CoverPlayer(Player):
     
     def playZone(self, app):
         zone = self.zone
+        if zone is None:
+            return
         #Find target point in zone
         self.targetX = zone.cx
         self.targetY = zone.cy
-        for player in app.oFormation.values():
-            if isinstance(player, SkillPlayer):
-
+        bestThreat = self.helpTarget
+        if bestThreat is None and self.matchTarget is not None:
+            ballX, ballY = getBallPlacement(self.matchTarget, app)
+            if pointInZone(ballX, ballY, zone):
+                bestThreat = self.matchTarget
+            else:
+                self.matchTarget = None
+                self.callout = 'Pass off!'
+        if bestThreat is None:
+            candidates = []
+            for player in app.oFormation.values():
+                if not isinstance(player, SkillPlayer):
+                    continue
                 ballX, ballY = getBallPlacement(player, app)
-                if (zone.left <= ballX <= zone.right and
-                    zone.top <= ballY <= zone.bottom):
-                    self.targetX = ballX
-                    self.targetY = ballY
-                    break
+                if pointInZone(ballX, ballY, zone):
+                    depthScore = app.lineOfScrimmage - ballY
+                    candidates.append((depthScore, player, ballX, ballY))
+            if len(candidates) > 0:
+                candidates.sort(reverse=True, key=lambda t: t[0])
+                _, bestThreat, targetX, targetY = candidates[0]
+                self.matchTarget = bestThreat
+                self.targetX = targetX
+                self.targetY = targetY
+                if len(candidates) > 1 and self.shell == 'Cover 2':
+                    self.callout = 'Overload!'
+        if bestThreat is not None:
+            targetX, targetY = getBallPlacement(bestThreat, app)
+            self.targetX = targetX
+            self.targetY = targetY
+
+        self.targetX = clamp(self.targetX, zone.left, zone.right)
+        self.targetY = clamp(self.targetY, zone.top, zone.bottom)
         self.goToPoint(app)
         self.cx += self.dx
         self.cy += self.dy
@@ -438,12 +473,94 @@ class CoverPlayer(Player):
                 app.attempts += 1
 
 class CornerBack(CoverPlayer):
-    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None):
-        super().__init__( cx, cy, dx, dy, man, zone)
+    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None,
+                 shell='Cover 1', side='middle', leverage='balanced'):
+        super().__init__( cx, cy, dx, dy, man, zone, shell, side, leverage)
+
+    def guardMan(self, app):
+        if self.shell != 'Cover 2':
+            super().guardMan(app)
+            return
+        self.playCoverTwoTechnique(app)
+
+    def playCoverTwoTechnique(self, app):
+        zone = self.zone
+        if zone is None:
+            super().guardMan(app)
+            return
+        primaryReceiver = self.man
+        if primaryReceiver is None:
+            bestDist = float('inf')
+            for player in app.oFormation.values():
+                if not isinstance(player, SkillPlayer):
+                    continue
+                onLeft = player.cx <= app.width // 2
+                if self.side == 'left' and not onLeft:
+                    continue
+                if self.side == 'right' and onLeft:
+                    continue
+                dist = distance(self.cx, self.cy, player.cx, player.cy)
+                if dist < bestDist:
+                    bestDist = dist
+                    primaryReceiver = player
+        if primaryReceiver is None:
+            self.playZone(app)
+            return
+        self.man = primaryReceiver
+        insideLever = 1 if self.side == 'left' else -1
+
+        # In Cover 2, corners must drive any flat threat (RB, WR, or TE) entering
+        # their zone, not only the initially jammed outside receiver.
+        flatThreat = None
+        flatThreatDist = float('inf')
+        if self.helpTarget is not None:
+            helpX, helpY = getBallPlacement(self.helpTarget, app)
+            if pointInZone(helpX, helpY, zone):
+                flatThreat = self.helpTarget
+                flatThreatDist = distance(self.cx, self.cy, helpX, helpY)
+        for player in app.oFormation.values():
+            if not isinstance(player, SkillPlayer):
+                continue
+            threatX, threatY = getBallPlacement(player, app)
+            if not pointInZone(threatX, threatY, zone):
+                continue
+            dist = distance(self.cx, self.cy, threatX, threatY)
+            if dist < flatThreatDist:
+                flatThreatDist = dist
+                flatThreat = player
+
+        # Jam-and-funnel phase at the line, forcing release to inside help.
+        if (flatThreat is None and app.yardsRan <= 2.6 and
+            primaryReceiver.cy >= app.lineOfScrimmage - app.yardStep):
+            self.targetX = primaryReceiver.cx + insideLever * app.yardStep * 0.45
+            self.targetY = min(primaryReceiver.cy - app.yardStep * 0.3,
+                               app.lineOfScrimmage - app.yardStep * 0.45)
+            if distance(self.cx, self.cy, primaryReceiver.cx, primaryReceiver.cy) <= 14:
+                primaryReceiver.dx *= 0.8
+                primaryReceiver.targetX += insideLever * app.yardStep * 0.35
+                self.callout = 'Force inside!'
+        else:
+            targetReceiver = flatThreat if flatThreat is not None else primaryReceiver
+            ballX, ballY = getBallPlacement(targetReceiver, app)
+            if pointInZone(ballX, ballY, zone):
+                self.targetX = ballX + insideLever * app.yardStep * 0.3
+                self.targetY = ballY
+                if targetReceiver is not primaryReceiver:
+                    self.callout = 'Drive flat!'
+            else:
+                self.targetX = zone.cx + insideLever * app.yardStep * 0.4
+                self.targetY = zone.cy
+            self.targetX = clamp(self.targetX, zone.left, zone.right)
+            self.targetY = clamp(self.targetY, zone.top, zone.bottom)
+            if primaryReceiver.cy < app.lineOfScrimmage - 6 * app.yardStep:
+                self.callout = 'Carry + pass!'
+        self.goToPoint(app)
+        self.movePlayer(app)
 
 class LineBacker(CoverPlayer):
-    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None):
-        super().__init__( cx, cy, dx, dy, man, zone)
+    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None,
+                 shell='Cover 1', side='middle', leverage='balanced'):
+        super().__init__( cx, cy, dx, dy, man, zone, shell, side, leverage)
 
 class PassRusher(Player):
     def __init__(self,  cx, cy, dx=0, dy=0):
@@ -510,8 +627,9 @@ class DefensiveEnd(PassRusher):
         super().__init__( cx, cy, dx, dy)
 
 class Safety(CoverPlayer):
-    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None):
-        super().__init__( cx, cy, dx, dy, man, zone)
+    def __init__(self,  cx, cy, dx=0, dy=0, man=None, zone=None,
+                 shell='Cover 1', side='middle', leverage='balanced'):
+        super().__init__( cx, cy, dx, dy, man, zone, shell, side, leverage)
 
 class Button:
     customGreen1 = rgb(19, 130, 60)
@@ -646,6 +764,8 @@ def moveOffense(app):
                 player.block(app)
 
 def moveDefense(app):
+    if app.coverageShell == 'Cover 2':
+        coordinateCoverTwo(app)
     for position in app.dFormation:
         player = app.dFormation[position]
         if isinstance(player, CoverPlayer):
@@ -717,6 +837,59 @@ def getRadiusAndAngleToEndpoint(cx, cy, targetX, targetY):
 
 def distance(x1, y1, x2, y2):
     return ((x2 - x1)**2 + (y2 - y1)**2)**0.5
+
+def clamp(value, low, high):
+    return max(low, min(value, high))
+
+def pointInZone(x, y, zone):
+    return zone.left <= x <= zone.right and zone.top <= y <= zone.bottom
+
+def coordinateCoverTwo(app):
+    zoneDefenders = []
+    for player in app.dFormation.values():
+        if isinstance(player, CoverPlayer) and player.zone is not None:
+            zoneDefenders.append(player)
+            player.helpTarget = None
+            player.callout = ''
+            if player.matchTarget is not None:
+                ballX, ballY = getBallPlacement(player.matchTarget, app)
+                if not pointInZone(ballX, ballY, player.zone):
+                    player.matchTarget = None
+                    player.callout = 'Pass off!'
+
+    threatMap = dict()
+    for defender in zoneDefenders:
+        threats = []
+        for offensivePlayer in app.oFormation.values():
+            if not isinstance(offensivePlayer, SkillPlayer):
+                continue
+            ballX, ballY = getBallPlacement(offensivePlayer, app)
+            if pointInZone(ballX, ballY, defender.zone):
+                depth = app.lineOfScrimmage - ballY
+                threats.append((depth, offensivePlayer, ballX, ballY))
+        threats.sort(reverse=True, key=lambda t: t[0])
+        threatMap[defender] = threats
+
+    for defender in zoneDefenders:
+        threats = threatMap[defender]
+        if len(threats) <= 1:
+            continue
+        _, extraThreat, extraX, extraY = threats[1]
+        helper = None
+        helperDist = float('inf')
+        for teammate in zoneDefenders:
+            if teammate == defender:
+                continue
+            if not pointInZone(extraX, extraY, teammate.zone):
+                continue
+            dist = distance(teammate.cx, teammate.cy, extraX, extraY)
+            if dist < helperDist:
+                helperDist = dist
+                helper = teammate
+        if helper is not None and helper.helpTarget is None:
+            helper.helpTarget = extraThreat
+            defender.callout = 'Need help!'
+            helper.callout = 'I got #2'
     
 def correctPlayers(app):
     offset = 10*app.yardStep - app.ball.carrier.cy

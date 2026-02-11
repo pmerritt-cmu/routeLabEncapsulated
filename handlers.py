@@ -2,7 +2,7 @@
 from importExport import importData, exportData
 from cmu_graphics import *
 from classes import *
-from init import initializeCoverOne, resetApp
+from init import initializeDefense, resetApp
 import copy
 
 def onKeyPress(app, key):
@@ -117,6 +117,7 @@ def onMouseMove(app, mx, my):
     elif app.isField:
         for button in app.fieldButtons:
             button.checkBold(mx, my)
+        app.coverageButton.checkBold(mx, my)
         if app.exportButton.text == "Export Play":
             app.exportButton.checkBold(mx, my)
         app.fieldInstructionsButton.checkBold(mx, my)
@@ -132,6 +133,15 @@ def onMousePress(app, mx, my):
             app.isMainMenu = False
             app.isOffensiveMenu = True
     elif app.isField:
+        if app.coverageButton.isClicked(mx, my):
+            if app.playIsActive and app.playResult == '' and not app.isPaused:
+                return
+            app.coverageShell = 'Cover 2' if app.coverageShell == 'Cover 1' else 'Cover 1'
+            app.coverageButton.text = f"Coverage: {'C2' if app.coverageShell == 'Cover 2' else 'C1'}"
+            app.dFormation = initializeDefense(app)
+            app.statsButton.isStats = False
+            app.fieldInstructionsButton.isInstructions = False
+            return
         checkFieldButtons(app, mx, my)
         if app.statsButton.isClicked(mx, my) and (app.playResult != '' or app.isPaused):
             app.statsButton.isStats = not app.statsButton.isStats
@@ -217,7 +227,8 @@ def onMousePress(app, mx, my):
             app.isField = True
             app.isOffensiveMenu = False
             app.selectedPlayer = None
-            app.dFormation = initializeCoverOne(app)
+            app.coverageButton.text = f"Coverage: {'C2' if app.coverageShell == 'Cover 2' else 'C1'}"
+            app.dFormation = initializeDefense(app)
             app.isPlayActive = False
 
 def onMouseDrag(app, mouseX, mouseY):
