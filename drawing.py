@@ -73,8 +73,9 @@ def drawDefense(app):
             continue
         drawCircle(player.cx, cy, 13,
                     fill='white', border='black')
-        if hasattr(player, 'callout') and player.callout != '':
-            drawLabel(player.callout, player.cx, cy - 16, size=9, fill='black')
+        # Debugging Display
+        # if hasattr(player, 'callout') and player.callout != '':
+            # drawLabel(player.callout, player.cx, cy - 16, size=9, fill='black')
 
 def drawOffense(app):
     offset = 0

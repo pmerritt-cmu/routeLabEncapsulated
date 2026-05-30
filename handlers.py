@@ -137,7 +137,7 @@ def onMousePress(app, mx, my):
             if app.playIsActive and app.playResult == '' and not app.isPaused:
                 return
             app.coverageShell = 'Cover 2' if app.coverageShell == 'Cover 1' else 'Cover 1'
-            app.coverageButton.text = f"Coverage: {'C2' if app.coverageShell == 'Cover 2' else 'C1'}"
+            app.coverageButton.text = f"Coverage: {'C2 (beta)' if app.coverageShell == 'Cover 2' else 'C1'}"
             app.dFormation = initializeDefense(app)
             app.statsButton.isStats = False
             app.fieldInstructionsButton.isInstructions = False
